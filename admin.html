@@ -880,9 +880,10 @@ function openReportCalendar(which) {
   };
 });
 document.addEventListener('click',e=>{
-  const inReportCalendar=e.target.closest('#reportFromCalendar, #reportToCalendar, #reportFromBtn, #reportToBtn');
-  const inScheduleCalendar=e.target.closest('#setScheduleEffectiveCalendar, #setScheduleEffectiveBtn');
-  if(!inReportCalendar&&!e.target.closest('.jalali-field')){ $('reportFromCalendar').hidden=true; $('reportToCalendar').hidden=true; }
+  // Report date pickers close only after choosing a day or toggling their own trigger.
+  // Do not auto-dismiss them on document clicks: this avoids month-navigation clicks
+  // being treated as outside clicks by nested/positioned calendar layouts.
+  const inScheduleCalendar=e.target.closest('#setScheduleEffectiveCalendar, #setScheduleEffectiveBtn, .schedule-effective-field');
   if(!inScheduleCalendar&&!e.target.closest('.schedule-effective-field'))$('setScheduleEffectiveCalendar').hidden=true;
 });
 const reportDateKey = v => {
