@@ -1227,10 +1227,10 @@ $('reportRows').onclick = async e => {
 };
 function excelXmlEscape(v) { return String(v ?? ''); }
 function excelCell(value, style='') {
-  if(value==='' || value===null || value===undefined) return {v:'',t:'s'};
+  if(value==='' || value===null || value===undefined) return {v:'',t:'s',_style:style};
   const type=typeof value==='number' && Number.isFinite(value)?'n':'s';
   const formats={Time:'hh:mm',Duration:'[h]:mm',Minutes:'0'};
-  const cell={v:value,t:type};
+  const cell={v:value,t:type,_style:style};
   if(formats[style])cell.z=formats[style];
   return cell;
 }
@@ -1239,7 +1239,13 @@ function makeTemplateWorkbook(sheets) {
   if(!window.XLSX) throw new Error('کتابخانه ساخت فایل استاندارد Excel بارگذاری نشد؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
   const wb=XLSX.utils.book_new();
   for(const sh of sheets){
-    const ws=XLSX.utils.aoa_to_sheet(sh.rows);
+    const values=sh.rows.map(row=>row.map(cell=>cell && typeof cell==='object' && 'v' in cell?cell.v:cell));
+    const ws=XLSX.utils.aoa_to_sheet(values);
+    sh.rows.forEach((row,ri)=>row.forEach((cell,ci)=>{
+      if(!cell || typeof cell!=='object' || !('v' in cell))return;
+      const addr=XLSX.utils.encode_cell({r:ri,c:ci});
+      if(cell.z)ws[addr].z=cell.z;
+    }));
     ws['!sheetViews']=[{rightToLeft:true,showGridLines:true}];
     ws['!cols']=(sh.widths||[]).map(w=>({wch:w}));
     ws['!freeze']={xSplit:0,ySplit:4,topLeftCell:'A5',activePane:'bottomLeft',state:'frozen'};
