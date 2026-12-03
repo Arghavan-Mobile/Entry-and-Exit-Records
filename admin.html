@@ -865,7 +865,14 @@ function openReportCalendar(which) {
   $('report'+cap+'Btn').onclick=()=>openReportCalendar(which);
   $('report'+cap+'Calendar').onclick=e=>{
     const nav=e.target.closest('button[data-report-nav]');
-    if(nav){reportCalendarMonths[which]=reportJalaliMonthMove(reportCalendarMonths[which],Number(nav.dataset.reportNav));drawReportCalendar(which);return;}
+    if(nav){
+      e.preventDefault();
+      e.stopPropagation();
+      reportCalendarMonths[which]=reportJalaliMonthMove(reportCalendarMonths[which],Number(nav.dataset.reportNav));
+      drawReportCalendar(which);
+      $('report'+cap+'Calendar').hidden=false;
+      return;
+    }
     const day=e.target.closest('button[data-report-date]');if(!day)return;
     const input=$('report'+cap),btn=$('report'+cap+'Btn'),iso=day.dataset.reportDate;
     input.value=iso;btn.textContent=new Intl.DateTimeFormat('fa-IR-u-ca-persian',{timeZone:'UTC',year:'numeric',month:'long',day:'numeric'}).format(new Date(iso+'T12:00:00Z'));
@@ -873,8 +880,10 @@ function openReportCalendar(which) {
   };
 });
 document.addEventListener('click',e=>{
-  if(!e.target.closest('.jalali-field')){ $('reportFromCalendar').hidden=true; $('reportToCalendar').hidden=true; }
-  if(!e.target.closest('.schedule-effective-field'))$('setScheduleEffectiveCalendar').hidden=true;
+  const inReportCalendar=e.target.closest('#reportFromCalendar, #reportToCalendar, #reportFromBtn, #reportToBtn');
+  const inScheduleCalendar=e.target.closest('#setScheduleEffectiveCalendar, #setScheduleEffectiveBtn');
+  if(!inReportCalendar&&!e.target.closest('.jalali-field')){ $('reportFromCalendar').hidden=true; $('reportToCalendar').hidden=true; }
+  if(!inScheduleCalendar&&!e.target.closest('.schedule-effective-field'))$('setScheduleEffectiveCalendar').hidden=true;
 });
 const reportDateKey = v => {
   const parts = new Intl.DateTimeFormat('en-CA', {
