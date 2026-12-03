@@ -294,7 +294,7 @@ th{background:#f4f2fc}
           <option value="">همه کارکنان</option>
         </select>
         <button type="button" id="loadReport">نمایش گزارش</button>
-        <button type="button" class="g" id="exportReport">خروجی CSV</button>
+        <button type="button" class="g" id="exportReport">خروجی CSV سه‌بخشی</button>
         <button type="button" class="g" id="exportReportExcel">خروجی اکسل</button>
       </div>
       <p class="s" id="reportMsg"></p>
@@ -1058,47 +1058,72 @@ async function buildMonthlyAttendance(){
  const from=$('reportFrom').value,to=$('reportTo').value;
  if(!from||!to||from>to){say('monthlyMsg','برای گزارش ماهانه بازه معتبر انتخاب کن.');return false;}
  say('monthlyMsg','در حال محاسبه گزارش ماهانه...',true);
- const {data,error}=await sb.rpc('manager_monthly_attendance_inputs',{p_from:from,p_to:to});
- if(error){say('monthlyMsg','دریافت داده‌های گزارش ناموفق بود: '+error.message);return false;}
- const employees=data.employees||[],records=data.records||[],schedules=data.schedules||[],holidays=new Map((data.holidays||[]).map(x=>[x.holiday_date,x.title])),leaves=data.approved_leaves||[];
- workScheduleVersions=schedules;workHolidayDates=new Set(holidays.keys());
- approvedLeaveDateKeys=new Set();
- for(const leave of leaves){
-  const start=leave.start_date>from?leave.start_date:from;
-  const end=leave.end_date<to?leave.end_date:to;
-  for(let day=start;day<=end;day=isoDayAdd(day,1))approvedLeaveDateKeys.add(leave.employee_id+'|'+day);
- }
- const groups=new Map();
- for(const e of employees){
-  for(let day=from;day<=to;day=isoDayAdd(day,1)){
-   const s=scheduleFor(e.id,day),month=day.slice(0,7),key=e.id+'|'+month;
-   const hasRecord=records.some(r=>r.employee_id===e.id&&reportDateKey(r.check_in)===day);
-   const onLeave=!hasRecord&&leaves.some(l=>l.employee_id===e.id&&l.start_date<=day&&l.end_date>=day);
-   const createdDay=reportDateKey(e.created_at);
-   if(day<createdDay)continue;
-   if(!groups.has(key))groups.set(key,{employee_id:e.id,name:e.full_name,month,expected:0,expectedMinutes:0,present:0,leave:0,absent:0,worked:0,late:0,early:0,overtime:0,open:false});
-   const g=groups.get(key),working=s.workdays.includes(isoWeekday(day))&&!holidays.has(day);
-   if(!working)continue;
-   if(e.active)g.expected++;
-   else if(!hasRecord&&!onLeave)continue;
-   const dailyExpected=(scheduleMinutes(s.shift1_end)-scheduleMinutes(s.shift1_start))+(scheduleMinutes(s.shift2_end)-scheduleMinutes(s.shift2_start));
-   if(e.active)g.expectedMinutes+=dailyExpected;
-   if(hasRecord)g.present++;
-   else if(onLeave)g.leave++;
-   else if(e.active)g.absent++;
+ try {
+  const aggregate={employees:[],records:[],schedules:[],holidays:[],approved_leaves:[]};
+  const seen={employees:new Set(),records:new Set(),schedules:new Set(),holidays:new Set(),approved_leaves:new Set()};
+  let chunkFrom=from,chunkCount=0;
+  while(chunkFrom<=to){
+   const chunkTo=isoDayAdd(chunkFrom,Math.min(369,Math.floor((new Date(to+'T12:00:00Z')-new Date(chunkFrom+'T12:00:00Z'))/86400000)));
+   const {data,error}=await sb.rpc('manager_monthly_attendance_inputs',{p_from:chunkFrom,p_to:chunkTo});
+   if(error) throw error;
+   if(!data) throw new Error('پاسخ خالی از تابع گزارش ماهانه دریافت شد.');
+   for(const key of Object.keys(aggregate)){
+    for(const item of (data[key]||[])){
+     const id=key==='employees'||key==='approved_leaves'||key==='schedules'?item.id:key==='records'?item.id:item.holiday_date;
+     const dedupe=String(id??JSON.stringify(item));
+     if(!seen[key].has(dedupe)){seen[key].add(dedupe);aggregate[key].push(item);}
+    }
+   }
+   chunkCount++;
+   if(chunkTo>=to)break;
+   chunkFrom=isoDayAdd(chunkTo,1);
   }
+  const employees=aggregate.employees,records=aggregate.records,schedules=aggregate.schedules;
+  const holidays=new Map(aggregate.holidays.map(x=>[x.holiday_date,x.title])),leaves=aggregate.approved_leaves;
+  workScheduleVersions=schedules;workHolidayDates=new Set(holidays.keys());
+  approvedLeaveDateKeys=new Set();
+  for(const leave of leaves){
+   const start=leave.start_date>from?leave.start_date:from;
+   const end=leave.end_date<to?leave.end_date:to;
+   for(let day=start;day<=end;day=isoDayAdd(day,1))approvedLeaveDateKeys.add(leave.employee_id+'|'+day);
+  }
+  const groups=new Map();
+  for(const e of employees){
+   for(let day=from;day<=to;day=isoDayAdd(day,1)){
+    const schedule=scheduleFor(e.id,day),month=day.slice(0,7),key=e.id+'|'+month;
+    const hasRecord=records.some(r=>r.employee_id===e.id&&reportDateKey(r.check_in)===day);
+    const onLeave=!hasRecord&&leaves.some(l=>l.employee_id===e.id&&l.start_date<=day&&l.end_date>=day);
+    const createdDay=reportDateKey(e.created_at);
+    if(day<createdDay)continue;
+    if(!groups.has(key))groups.set(key,{employee_id:e.id,name:e.full_name,month,expected:0,expectedMinutes:0,present:0,leave:0,absent:0,worked:0,late:0,early:0,overtime:0,open:false});
+    const g=groups.get(key),working=schedule.workdays.includes(isoWeekday(day))&&!holidays.has(day);
+    if(!working)continue;
+    if(e.active)g.expected++;
+    else if(!hasRecord&&!onLeave)continue;
+    const dailyExpected=(scheduleMinutes(schedule.shift1_end)-scheduleMinutes(schedule.shift1_start))+(scheduleMinutes(schedule.shift2_end)-scheduleMinutes(schedule.shift2_start));
+    if(e.active)g.expectedMinutes+=dailyExpected;
+    if(hasRecord)g.present++;
+    else if(onLeave)g.leave++;
+    else if(e.active)g.absent++;
+   }
+  }
+  for(const record of records){
+   const day=reportDateKey(record.check_in),key=record.employee_id+'|'+day.slice(0,7);
+   if(!groups.has(key))continue;
+   const metrics=attendanceWorkMetrics(record,scheduleFor(record.employee_id,day));if(!metrics)continue;
+   const g=groups.get(key);g.worked+=metrics.worked;g.late+=metrics.late;g.early+=metrics.early;g.overtime+=metrics.overtime;g.open=g.open||!metrics.complete;
+  }
+  monthlyReportCache=[...groups.values()].sort((a,b)=>a.month.localeCompare(b.month)||a.name.localeCompare(b.name));
+  $('monthlyRows').innerHTML=monthlyReportCache.length?monthlyReportCache.map(g=>'<tr><td>'+esc(jalaliMonthLabel(g.month+'-15'))+'</td><td>'+esc(g.name)+'</td><td>'+g.expected+'</td><td>'+fmtMinutes(g.expectedMinutes||0)+'</td><td>'+g.present+'</td><td>'+g.leave+'</td><td>'+g.absent+'</td><td>'+fmtMinutes(g.worked)+(g.open?' (رکورد باز)':'')+'</td><td>'+fmtMinutes(g.late)+'</td><td>'+fmtMinutes(g.early)+'</td><td>'+fmtMinutes(g.overtime)+'</td></tr>').join(''):'<tr><td colspan="11">داده‌ای برای این بازه وجود ندارد.</td></tr>';
+  const sum=monthlyReportCache.reduce((a,g)=>{for(const k of ['expected','present','leave','absent','worked','late','early','overtime'])a[k]+=g[k];return a;},{expected:0,present:0,leave:0,absent:0,worked:0,late:0,early:0,overtime:0});
+  say('monthlyMsg','گزارش '+monthlyReportCache.length+' ردیف در '+chunkCount+' بخش | روزهای مورد انتظار: '+sum.expected+' | حضور: '+sum.present+' | مرخصی: '+sum.leave+' | غیبت: '+sum.absent+' | کارکرد خالص: '+fmtMinutes(sum.worked),true);
+  return true;
+ } catch(error) {
+  const detail=error&&error.message?error.message:String(error);
+  say('monthlyMsg','محاسبه گزارش ماهانه ناموفق بود: '+detail);
+  console.error('Monthly attendance export calculation failed:',error);
+  return false;
  }
- for(const r of records){
-  const day=reportDateKey(r.check_in),key=r.employee_id+'|'+day.slice(0,7);
-  if(!groups.has(key))continue;
-  const m=attendanceWorkMetrics(r,scheduleFor(r.employee_id,day));if(!m)continue;
-  const g=groups.get(key);g.worked+=m.worked;g.late+=m.late;g.early+=m.early;g.overtime+=m.overtime;g.open=g.open||!m.complete;
- }
- monthlyReportCache=[...groups.values()].sort((a,b)=>a.month.localeCompare(b.month)||a.name.localeCompare(b.name));
- $('monthlyRows').innerHTML=monthlyReportCache.length?monthlyReportCache.map(g=>'<tr><td>'+esc(jalaliMonthLabel(g.month+'-15'))+'</td><td>'+esc(g.name)+'</td><td>'+g.expected+'</td><td>'+fmtMinutes(g.expectedMinutes||0)+'</td><td>'+g.present+'</td><td>'+g.leave+'</td><td>'+g.absent+'</td><td>'+fmtMinutes(g.worked)+(g.open?' (رکورد باز)':'')+'</td><td>'+fmtMinutes(g.late)+'</td><td>'+fmtMinutes(g.early)+'</td><td>'+fmtMinutes(g.overtime)+'</td></tr>').join(''):'<tr><td colspan="11">داده‌ای برای این بازه وجود ندارد.</td></tr>';
- const sum=monthlyReportCache.reduce((a,g)=>{for(const k of ['expected','present','leave','absent','worked','late','early','overtime'])a[k]+=g[k];return a;},{expected:0,present:0,leave:0,absent:0,worked:0,late:0,early:0,overtime:0});
- say('monthlyMsg','گزارش '+monthlyReportCache.length+' ردیف | روزهای مورد انتظار: '+sum.expected+' | حضور: '+sum.present+' | مرخصی: '+sum.leave+' | غیبت: '+sum.absent+' | کارکرد خالص: '+fmtMinutes(sum.worked),true);
- return true;
 }
 $('loadMonthlyReport').onclick=buildMonthlyAttendance;
 $('exportMonthlyReport').onclick=()=>{
@@ -1268,7 +1293,7 @@ function excelTimeFraction(dateValue) {
   return (Number(p.hour)*60+Number(p.minute))/1440;
 }
 function excelDuration(minutes) { return Math.max(0,Number(minutes)||0)/1440; }
-$('exportReportExcel').onclick = async () => {
+async function exportAttendanceTemplate(format='xlsx') {
   if (!reportLoaded) await loadReport();
   if (!reportLoaded) return;
   await loadWorkSchedule();
@@ -1281,7 +1306,7 @@ $('exportReportExcel').onclick = async () => {
   const selectedEmployee = $('reportEmployee').value;
   const employees = selectedEmployee ? emps.filter(e=>e.id===selectedEmployee) : emps.slice();
   const summaryReady = await buildMonthlyAttendance();
-  if (!summaryReady) { say('reportMsg','محاسبه مرخصی‌ها و خلاصه ماهانه انجام نشد؛ خروجی برای جلوگیری از آمار نادرست ساخته نشد.'); return; }
+  if (!summaryReady) { const detail=$('monthlyMsg').textContent||'خطای نامشخص'; say('reportMsg','خروجی ساخته نشد. علت: '+detail); return; }
   const names = new Map(emps.map(e=>[e.id,e.full_name]));
   const recordMap = new Map();
   for (const r of records) {
@@ -1353,38 +1378,44 @@ $('exportReportExcel').onclick = async () => {
   monthlyRows.push(excelRow(['جمع کل',sums.present,sums.absent,sums.late,sums.early,excelDuration(sums.worked),excelDuration(sums.present?sums.worked/sums.present:0)],{0:'Section',3:'Minutes',4:'Minutes',5:'Duration',6:'Duration'}));
   const title='فرم ثبت ورود و خروج روزانه - '+jalaliExcelDate(from)+' تا '+jalaliExcelDate(to);
   const dailySheetRows=[excelRow([title],{0:'Title'}),excelRow(['تاریخ‌ها شمسی هستند؛ زمان‌ها بر اساس مقررات ثبت‌شده و منطقه زمانی تهران محاسبه شده‌اند.']),excelRow(['']),excelRow(['ردیف','تاریخ شمسی','نام','ورود صبح','خروج صبح','ورود عصر','خروج عصر','تأخیر صبح (دقیقه)','تعجیل صبح (دقیقه)','تأخیر عصر (دقیقه)','تعجیل عصر (دقیقه)','کارکرد صبح','کارکرد عصر','مجموع کارکرد','وضعیت'],{0:'Header',1:'Header',2:'Header',3:'Header',4:'Header',5:'Header',6:'Header',7:'Header',8:'Header',9:'Header',10:'Header',11:'Header',12:'Header',13:'Header',14:'Header'}),...dailyRows];
-  const workbook=makeTemplateWorkbook([
+  const templateSheets=[
     {name:'تنظیمات',rows:settingsRows,widths:[30,28,16,16]},
     {name:'ثبت روزانه',rows:dailySheetRows,widths:[8,16,24,13,13,13,13,18,18,18,18,14,14,14,16]},
     {name:'خلاصه ماهانه',rows:monthlyRows,widths:[24,16,16,20,20,20,22]}
-  ]);
-  XLSX.writeFile(workbook,'arghavan-attendance-template.xlsx',{bookType:'xlsx',compression:true});
-  say('reportMsg','خروجی اکسل سه‌شیتی مطابق قالب نمونه آماده و دانلود شد.',1);
-};
-$('exportReport').onclick = async () => {
-  if (!reportLoaded) await loadReport();
-  if (!reportLoaded) return;
-  if (!reportCache.length) { say('reportMsg', 'برای فیلترهای انتخاب‌شده رکوردی وجود ندارد.'); return; }
-  const names = new Map(emps.map(e => [e.id, e.full_name]));
-  await loadWorkSchedule();
-  const rows = [['employee','date','check_in','check_out','shift','net_work_minutes','lateness_minutes','early_leave_minutes','overtime_minutes','needs_review','edited','check_in_device','check_out_device'], ...reportCache.map(r => {
-    const m=attendanceWorkMetrics(r);
-    return [
-      names.get(r.employee_id) || '', reportDateKey(r.check_in), m?m.displayCheckIn.toISOString():(r.check_in || ''), m?(m.displayCheckOut?m.displayCheckOut.toISOString():''):(r.check_out || ''),
-      m?'shift '+m.shift:'',m?m.worked:'',m?m.late:'',m?m.early:'',m?m.overtime:'',
-      r.needs_review, r.edited,deviceLabel(r.check_in_device_info),deviceLabel(r.check_out_device_info)
-    ];
-  })];
-  const csvCell = v => {
-    const raw = String(v ?? '');
-    const safe = /^[=+@-]/.test(raw) ? "'" + raw : raw;
-    return '"' + safe.replace(/"/g,'""') + '"';
-  };
-  const csv = rows.map(row => row.map(csvCell).join(',')).join('\r\n');
-  const url = URL.createObjectURL(new Blob(['\ufeff' + csv], {type:'text/csv;charset=utf-8'}));
-  const a = document.createElement('a'); a.href = url; a.download = 'arghavan-attendance.csv'; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+  ];
+  if(format==='csv'){
+    const csvValue=(cell)=>{
+      if(cell&&typeof cell==='object'&&'v' in cell){
+        let value=cell.v;
+        if(typeof value==='number'&&(cell.z==='Time'||cell.z==='Duration')){
+          const total=Math.max(0,Math.round(value*1440));
+          const hours=Math.floor(total/60),minutes=total%60;
+          return String(hours).padStart(2,'0')+':'+String(minutes).padStart(2,'0');
+        }
+        return value??'';
+      }
+      return cell??'';
+    };
+    const quote=value=>{const raw=String(value??'');const safe=/^[=+@-]/.test(raw)?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"';};
+    const lines=[];
+    for(const sheet of templateSheets){
+      lines.push(quote(sheet.name));
+      for(const row of sheet.rows)lines.push(row.map(cell=>quote(csvValue(cell))).join(','));
+      lines.push('');
+    }
+    const blob=new Blob(['\\ufeff'+lines.join('\\r\\n')],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download='arghavan-attendance-template.csv';a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1500);
+    say('reportMsg','خروجی CSV سه‌بخشی مطابق ساختار اکسل آماده و دانلود شد.',1);
+  }else{
+    const workbook=makeTemplateWorkbook(templateSheets);
+    XLSX.writeFile(workbook,'arghavan-attendance-template.xlsx',{bookType:'xlsx',compression:true});
+    say('reportMsg','خروجی اکسل سه‌شیتی مطابق قالب نمونه آماده و دانلود شد.',1);
+  }
+}
+$('exportReportExcel').onclick=()=>exportAttendanceTemplate('xlsx');
+$('exportReport').onclick=()=>exportAttendanceTemplate('csv');
 
 // ---------- بک‌آپ ----------
 async function all(t, cols) {
