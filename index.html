@@ -638,14 +638,27 @@ $('correctionForm').onsubmit=async e=>{
         daily_request_limit_reached:'سقف ۱۰ درخواست اصلاح در ۲۴ ساعت پر شده است.',
         no_changes_requested:'ساعت‌های واردشده با رکورد فعلی تفاوتی ندارند.',
         wrong_pin:'کد پرسنلی تأیید نشد. دوباره وارد سوابق شوید.',
+        invalid_pin:'کد پرسنلی تأیید نشد. دوباره وارد سوابق شوید.',
+        invalid_request:'اطلاعات درخواست کامل نیست؛ صفحه را تازه‌سازی و دوباره تلاش کنید.',
+        invalid_time_range:'بازه ساعت ورود و خروج معتبر نیست.',
+        invalid_time_range:'ساعت خروج باید بعد از ساعت ورود باشد.',
         locked:'به دلیل تلاش ناموفق، دسترسی موقتاً قفل شده است.'
       };
       $('correctionFormMsg').textContent=messages[result.error]||'درخواست ثبت نشد: '+result.error;
       return;
     }
-    $('correctionFormMsg').textContent='درخواست شما با موفقیت ثبت شد و برای بررسی به مدیر ارسال شد.';
-    correctionTarget=null;
-    await loadRec();
+    $('correctionFormMsg').textContent='درخواست شما با موفقیت ثبت شد و برای مدیر و مالک ارسال شد. وضعیت آن را می‌توانید از بخش «پیگیری درخواست‌ها» مشاهده کنید.';
+    $('correctionFormMsg').style.color='var(--ok)';
+    $('sendCorrection').textContent='درخواست ثبت شد';
+    $('sendCorrection').disabled=true;
+    const submittedId=row.id;
+    const submittedRow=recRows.find(x=>x.id===submittedId);
+    if(submittedRow){submittedRow.has_pending_request=true;submittedRow.latest_request_status='pending';}
+    const recordButton=$('tb').querySelector('button[data-correction="'+submittedId+'"]');
+    if(recordButton){recordButton.disabled=true;recordButton.textContent='درخواست در انتظار بررسی';}
+    $('correctionReason').readOnly=true;
+    $('correctionCheckIn').readOnly=true;
+    $('correctionCheckOut').readOnly=true;
   }catch(err){
     $('correctionFormMsg').textContent='ارسال درخواست ناموفق بود: '+(err.message||'اتصال اینترنت را بررسی کنید.');
   }finally{$('sendCorrection').disabled=false;}
