@@ -1106,7 +1106,7 @@ $('exportMonthlyReport').onclick=()=>{
  const rows=[['ماه','پرسنل','روز کاری مورد انتظار','ساعت موظفی دقیقه','حضور','مرخصی تاییدشده','غیبت','کارکرد خالص دقیقه','تأخیر دقیقه','تعجیل دقیقه','اضافه‌کاری دقیقه'],
  ...monthlyReportCache.map(g=>[jalaliMonthLabel(g.month+'-15'),g.name,g.expected,g.expectedMinutes||0,g.present,g.leave,g.absent,g.worked,g.late,g.early,g.overtime])];
  const book=makeTemplateWorkbook([{name:'گزارش ماهانه',rows:rows.map((r,i)=>excelRow(r,i===0?Object.fromEntries(r.map((_,j)=>[j,'Minutes'])):{})),widths:[18,24,20,18,12,18,12,20,16,16,18]}]);
- const url=URL.createObjectURL(new Blob([book],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download='arghavan-monthly-attendance.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ XLSX.writeFile(book,'arghavan-monthly-attendance.xlsx',{bookType:'xlsx',compression:true});
 };
 
 async function loadCorrectionRequests() {
