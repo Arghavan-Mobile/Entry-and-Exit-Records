@@ -224,7 +224,7 @@ const C = window.APP_CONFIG || {};
 const TZ = 'Asia/Tehran', H = 36e5, D = 864e5, OFF = 3.5 * H;
 const $ = id => document.getElementById(id);
 const V = {home: $('home'), pin: $('pinv'), pending: $('devicePending'), actions: $('actions'), leave: $('leave'), myRequests: $('myRequests'), res: $('res'), rec: $('rec')};
-let mode = 'clock', pass = '', mstart = 0, tmr, recRows = [], staffName = '', correctionTarget = null;
+let mode = 'clock', pass = '', mstart = 0, tmr, recRows = [], staffName = '', correctionTarget = null, leaveSubmitted = false;
 
 
 // ---------- ابزارها ----------
@@ -407,7 +407,7 @@ async function submitAttendance(action) {
 }
 $('doIn').onclick=()=>submitAttendance('check_in');
 $('doOut').onclick=()=>submitAttendance('check_out');
-$('doLeave').onclick=()=>{ $('leaveMsg').textContent=''; $('leaveForm').reset(); $('leaveStartCalendar').hidden=true; $('leaveEndCalendar').hidden=true; $('leaveStartBtn').textContent='انتخاب تاریخ شروع'; $('leaveEndBtn').textContent='انتخاب تاریخ پایان'; show('leave'); idle(180); };
+$('doLeave').onclick=()=>{ leaveSubmitted=false; $('leaveMsg').textContent=''; $('leaveMsg').style.color=''; $('leaveForm').reset(); $('sendLeave').disabled=false; $('sendLeave').textContent='ارسال درخواست'; ['leaveType','leaveStartBtn','leaveEndBtn','leaveReason'].forEach(id=>$(id).disabled=false); $('leaveStartCalendar').hidden=true; $('leaveEndCalendar').hidden=true; $('leaveStartBtn').textContent='انتخاب تاریخ شروع'; $('leaveEndBtn').textContent='انتخاب تاریخ پایان'; show('leave'); idle(180); };
 const calendarMonths={start:todayISO(),end:todayISO()};
 function drawJalaliCalendar(which){
   const input=$(which==='start'?'leaveStart':'leaveEnd');
@@ -476,11 +476,15 @@ $('leaveForm').onsubmit=async e=>{
       const msgs={invalid_pin:'کد پرسنلی تأیید نشد.',duplicate_pin:'کد پرسنلی تکراری است؛ با مدیر تماس بگیرید.',locked:'دسترسی موقتاً قفل شده است.',invalid_leave_dates:'تاریخ‌های انتخاب‌شده معتبر نیستند.',reason_required:'دلیل درخواست را کامل کنید.',reason_too_long:'توضیحات بیش از حد مجاز است.',leave_overlap:'در این بازه درخواست مرخصی در انتظار یا تأییدشده دارید.',daily_request_limit_reached:'سقف درخواست روزانه شما تکمیل شده است.'};
       $('leaveMsg').textContent=msgs[result.error]||'ثبت درخواست انجام نشد: '+result.error; return;
     }
-    $('leaveMsg').textContent='درخواست مرخصی ثبت شد و برای بررسی به مدیر ارسال شد.';
-    $('leaveForm').reset();
-    setTimeout(loadMyRequests,700);
+    leaveSubmitted=true;
+    $('leaveMsg').textContent='درخواست مرخصی با موفقیت ثبت شد و برای مدیر و مالک ارسال شد. وضعیت آن را می‌توانید از بخش «پیگیری درخواست‌ها» مشاهده کنید.';
+    $('leaveMsg').style.color='var(--ok)';
+    $('sendLeave').textContent='درخواست ثبت شد';
+    ['leaveType','leaveStartBtn','leaveEndBtn','leaveReason'].forEach(id=>$(id).disabled=true);
+    $('leaveStartCalendar').hidden=true;$('leaveEndCalendar').hidden=true;
+    await loadMyRequests();
   }catch(err){$('leaveMsg').textContent='ارسال درخواست ناموفق بود: '+err.message;}
-  finally{$('sendLeave').disabled=false;}
+  finally{$('sendLeave').disabled=leaveSubmitted;$('sendLeave').textContent=leaveSubmitted?'درخواست ثبت شد':'ارسال درخواست';}
 };
 $('pin').addEventListener('keydown', e => { if (e.key === 'Enter') submitPin(); });
 
