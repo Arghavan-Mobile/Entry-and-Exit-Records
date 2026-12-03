@@ -1236,7 +1236,7 @@ function excelCell(value, style='') {
 }
 function excelRow(values, styles={}) { return values.map((v,i)=>excelCell(v,styles[i]||'')); }
 function makeTemplateWorkbook(sheets) {
-  if(!window.XLSX) throw new Error('کتابخانه ساخت فایل استاندارد Excel بارگذاری نشد؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
+  if(!window.XLSX || typeof XLSX.writeFile!=='function') throw new Error('کتابخانه ساخت فایل استاندارد Excel بارگذاری نشد؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
   const wb=XLSX.utils.book_new();
   for(const sh of sheets){
     const values=sh.rows.map(row=>row.map(cell=>cell && typeof cell==='object' && 'v' in cell?cell.v:cell));
@@ -1251,7 +1251,7 @@ function makeTemplateWorkbook(sheets) {
     ws['!freeze']={xSplit:0,ySplit:4,topLeftCell:'A5',activePane:'bottomLeft',state:'frozen'};
     XLSX.utils.book_append_sheet(wb,ws,sh.name);
   }
-  return XLSX.write(wb,{bookType:'xlsx',type:'array',compression:true});
+  return wb;
 }
 function jalaliExcelDate(iso) {
   const d = new Date(iso + 'T12:00:00+03:30');
@@ -1358,10 +1358,7 @@ $('exportReportExcel').onclick = async () => {
     {name:'ثبت روزانه',rows:dailySheetRows,widths:[8,16,24,13,13,13,13,18,18,18,18,14,14,14,16]},
     {name:'خلاصه ماهانه',rows:monthlyRows,widths:[24,16,16,20,20,20,22]}
   ]);
-  const blob=new Blob([workbook],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
-  const url=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=url;a.download='arghavan-attendance-template.xlsx';a.click();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  XLSX.writeFile(workbook,'arghavan-attendance-template.xlsx',{bookType:'xlsx',compression:true});
   say('reportMsg','خروجی اکسل سه‌شیتی مطابق قالب نمونه آماده و دانلود شد.',1);
 };
 $('exportReport').onclick = async () => {
