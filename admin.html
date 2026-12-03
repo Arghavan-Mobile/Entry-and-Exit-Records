@@ -789,6 +789,17 @@ function reportJalaliMonthMove(iso,delta) {
   const d=new Date(reportJalaliMonthStart(iso)+'T12:00:00Z'); d.setUTCDate(d.getUTCDate()+delta*35);
   return reportJalaliMonthStart(reportISO(d));
 }
+function reportJalaliShiftDate(iso,delta) {
+  const current=new Date(iso+'T12:00:00Z');
+  const currentParts=reportJalaliParts(iso);
+  const targetStart=reportJalaliMonthMove(iso,delta);
+  const nextStart=reportJalaliMonthMove(targetStart,1);
+  const targetLast=new Date(nextStart+'T12:00:00Z');targetLast.setUTCDate(targetLast.getUTCDate()-1);
+  const targetLength=Number(reportJalaliParts(reportISO(targetLast)).day);
+  const targetDay=Math.min(currentParts.day,targetLength);
+  const result=new Date(targetStart+'T12:00:00Z');result.setUTCDate(result.getUTCDate()+targetDay-1);
+  return reportISO(result);
+}
 function reportJalaliMonthTitle(iso) {
   return new Intl.DateTimeFormat('fa-IR-u-ca-persian',{timeZone:'UTC',month:'long',year:'numeric'}).format(new Date(iso+'T12:00:00Z'));
 }
@@ -858,7 +869,13 @@ function openReportCalendar(which) {
   $('report'+cap+'Btn').onclick=()=>openReportCalendar(which);
   $('report'+cap+'Calendar').onclick=e=>{
     const nav=e.target.closest('button[data-report-nav]');
-    if(nav){reportCalendarMonths[which]=reportJalaliMonthMove(reportCalendarMonths[which],Number(nav.dataset.reportNav));drawReportCalendar(which);return;}
+    if(nav){
+      const delta=Number(nav.dataset.reportNav),input=$('report'+cap),btn=$('report'+cap+'Btn');
+      const current=input.value||reportCalendarMonths[which]||reportTodayISO();
+      const shifted=reportJalaliShiftDate(current,delta);
+      input.value=shifted;btn.textContent=new Intl.DateTimeFormat('fa-IR-u-ca-persian',{timeZone:'UTC',year:'numeric',month:'long',day:'numeric'}).format(new Date(shifted+'T12:00:00Z'));
+      reportCalendarMonths[which]=shifted;drawReportCalendar(which);return;
+    }
     const day=e.target.closest('button[data-report-date]');if(!day)return;
     const input=$('report'+cap),btn=$('report'+cap+'Btn'),iso=day.dataset.reportDate;
     input.value=iso;btn.textContent=new Intl.DateTimeFormat('fa-IR-u-ca-persian',{timeZone:'UTC',year:'numeric',month:'long',day:'numeric'}).format(new Date(iso+'T12:00:00Z'));
