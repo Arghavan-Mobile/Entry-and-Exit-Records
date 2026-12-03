@@ -365,6 +365,7 @@ th{background:#f4f2fc}
 </main>
 
 
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 
@@ -1104,10 +1105,8 @@ $('exportMonthlyReport').onclick=()=>{
  if(!monthlyReportCache.length){say('monthlyMsg','ابتدا گزارش ماهانه را محاسبه کن.');return;}
  const rows=[['ماه','پرسنل','روز کاری مورد انتظار','ساعت موظفی دقیقه','حضور','مرخصی تاییدشده','غیبت','کارکرد خالص دقیقه','تأخیر دقیقه','تعجیل دقیقه','اضافه‌کاری دقیقه'],
  ...monthlyReportCache.map(g=>[jalaliMonthLabel(g.month+'-15'),g.name,g.expected,g.expectedMinutes||0,g.present,g.leave,g.absent,g.worked,g.late,g.early,g.overtime])];
- const escXml=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
- const xmlRows=rows.map((r,i)=>'<Row>'+r.map(v=>'<Cell'+(i===0?' ss:StyleID="Header"':'')+'><Data ss:Type="String">'+escXml(v)+'</Data></Cell>').join('')+'</Row>').join('');
- const book='<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="Header"><Font ss:Bold="1"/></Style></Styles><Worksheet ss:Name="گزارش ماهانه"><Table>'+xmlRows+'</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions></Worksheet></Workbook>';
- const url=URL.createObjectURL(new Blob(['\ufeff'+book],{type:'application/vnd.ms-excel;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='arghavan-monthly-attendance.xls';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ const book=makeTemplateWorkbook([{name:'گزارش ماهانه',rows:rows.map((r,i)=>excelRow(r,i===0?Object.fromEntries(r.map((_,j)=>[j,'Minutes'])):{})),widths:[18,24,20,18,12,18,12,20,16,16,18]}]);
+ const url=URL.createObjectURL(new Blob([book],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=url;a.download='arghavan-monthly-attendance.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 
 async function loadCorrectionRequests() {
@@ -1226,18 +1225,27 @@ $('reportRows').onclick = async e => {
   if (error) { say('reportMsg', 'اصلاح ناموفق بود: ' + error.message); b.disabled = false; return; }
   say('reportMsg', 'رکورد اصلاح شد و در ممیزی ثبت شد.', 1); loadReport();
 };
-function excelXmlEscape(v) {
-  return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;')
-    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
-}
+function excelXmlEscape(v) { return String(v ?? ''); }
 function excelCell(value, style='') {
-  const attr = style ? ' ss:StyleID="' + style + '"' : '';
-  const type = typeof value === 'number' && Number.isFinite(value) ? 'Number' : 'String';
-  return '<Cell' + attr + '><Data ss:Type="' + type + '">' +
-    excelXmlEscape(value) + '</Data></Cell>';
+  if(value==='' || value===null || value===undefined) return {v:'',t:'s'};
+  const type=typeof value==='number' && Number.isFinite(value)?'n':'s';
+  const formats={Time:'hh:mm',Duration:'[h]:mm',Minutes:'0'};
+  const cell={v:value,t:type};
+  if(formats[style])cell.z=formats[style];
+  return cell;
 }
-function excelRow(values, styles={}) {
-  return '<Row>' + values.map((v,i)=>excelCell(v,styles[i]||'')).join('') + '</Row>';
+function excelRow(values, styles={}) { return values.map((v,i)=>excelCell(v,styles[i]||'')); }
+function makeTemplateWorkbook(sheets) {
+  if(!window.XLSX) throw new Error('کتابخانه ساخت فایل استاندارد Excel بارگذاری نشد؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
+  const wb=XLSX.utils.book_new();
+  for(const sh of sheets){
+    const ws=XLSX.utils.aoa_to_sheet(sh.rows);
+    ws['!sheetViews']=[{rightToLeft:true,showGridLines:true}];
+    ws['!cols']=(sh.widths||[]).map(w=>({wch:w}));
+    ws['!freeze']={xSplit:0,ySplit:4,topLeftCell:'A5',activePane:'bottomLeft',state:'frozen'};
+    XLSX.utils.book_append_sheet(wb,ws,sh.name);
+  }
+  return XLSX.write(wb,{bookType:'xlsx',type:'array',compression:true});
 }
 function jalaliExcelDate(iso) {
   const d = new Date(iso + 'T12:00:00+03:30');
@@ -1254,27 +1262,6 @@ function excelTimeFraction(dateValue) {
   return (Number(p.hour)*60+Number(p.minute))/1440;
 }
 function excelDuration(minutes) { return Math.max(0,Number(minutes)||0)/1440; }
-function makeTemplateWorkbook(sheets) {
-  const styles = '<Styles>' +
-    '<Style ss:ID="Title"><Font ss:Bold="1" ss:Size="14"/></Style>' +
-    '<Style ss:ID="Section"><Font ss:Bold="1"/></Style>' +
-    '<Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#EAE8F5" ss:Pattern="Solid"/><Alignment ss:Horizontal="Center"/></Style>' +
-    '<Style ss:ID="Time"><NumberFormat ss:Format="hh:mm"/></Style>' +
-    '<Style ss:ID="Duration"><NumberFormat ss:Format="[h]:mm"/></Style>' +
-    '<Style ss:ID="Minutes"><NumberFormat ss:Format="0"/></Style>' +
-    '</Styles>';
-  const worksheets = sheets.map(sh =>
-    '<Worksheet ss:Name="' + excelXmlEscape(sh.name) + '"><Table>' + sh.rows.join('') +
-    '</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/>' +
-    '<FreezePanes/><FrozenNoSplit/><SplitHorizontal>1</SplitHorizontal><TopRowBottomPane>1</TopRowBottomPane>' +
-    '</WorksheetOptions></Worksheet>'
-  ).join('');
-  return '<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?>' +
-    '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" ' +
-    'xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" ' +
-    'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet" xmlns:html="http://www.w3.org/TR/REC-html40">' +
-    styles + worksheets + '</Workbook>';
-}
 $('exportReportExcel').onclick = async () => {
   if (!reportLoaded) await loadReport();
   if (!reportLoaded) return;
@@ -1361,13 +1348,13 @@ $('exportReportExcel').onclick = async () => {
   const title='فرم ثبت ورود و خروج روزانه - '+jalaliExcelDate(from)+' تا '+jalaliExcelDate(to);
   const dailySheetRows=[excelRow([title],{0:'Title'}),excelRow(['تاریخ‌ها شمسی هستند؛ زمان‌ها بر اساس مقررات ثبت‌شده و منطقه زمانی تهران محاسبه شده‌اند.']),excelRow(['']),excelRow(['ردیف','تاریخ شمسی','نام','ورود صبح','خروج صبح','ورود عصر','خروج عصر','تأخیر صبح (دقیقه)','تعجیل صبح (دقیقه)','تأخیر عصر (دقیقه)','تعجیل عصر (دقیقه)','کارکرد صبح','کارکرد عصر','مجموع کارکرد','وضعیت'],{0:'Header',1:'Header',2:'Header',3:'Header',4:'Header',5:'Header',6:'Header',7:'Header',8:'Header',9:'Header',10:'Header',11:'Header',12:'Header',13:'Header',14:'Header'}),...dailyRows];
   const workbook=makeTemplateWorkbook([
-    {name:'تنظیمات',rows:settingsRows},
-    {name:'ثبت روزانه',rows:dailySheetRows},
-    {name:'خلاصه ماهانه',rows:monthlyRows}
+    {name:'تنظیمات',rows:settingsRows,widths:[30,28,16,16]},
+    {name:'ثبت روزانه',rows:dailySheetRows,widths:[8,16,24,13,13,13,13,18,18,18,18,14,14,14,16]},
+    {name:'خلاصه ماهانه',rows:monthlyRows,widths:[24,16,16,20,20,20,22]}
   ]);
-  const blob=new Blob(['\ufeff'+workbook],{type:'application/vnd.ms-excel;charset=utf-8'});
+  const blob=new Blob([workbook],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   const url=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=url;a.download='arghavan-attendance-template.xls';a.click();
+  a.href=url;a.download='arghavan-attendance-template.xlsx';a.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   say('reportMsg','خروجی اکسل سه‌شیتی مطابق قالب نمونه آماده و دانلود شد.',1);
 };
