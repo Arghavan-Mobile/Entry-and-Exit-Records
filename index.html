@@ -482,7 +482,7 @@ $('leaveForm').onsubmit=async e=>{
     $('sendLeave').textContent='درخواست ثبت شد';
     ['leaveType','leaveStartBtn','leaveEndBtn','leaveReason'].forEach(id=>$(id).disabled=true);
     $('leaveStartCalendar').hidden=true;$('leaveEndCalendar').hidden=true;
-    await loadMyRequests();
+    await loadActionRequests();
   }catch(err){$('leaveMsg').textContent='ارسال درخواست ناموفق بود: '+err.message;}
   finally{$('sendLeave').disabled=leaveSubmitted;$('sendLeave').textContent=leaveSubmitted?'درخواست ثبت شد':'ارسال درخواست';}
 };
