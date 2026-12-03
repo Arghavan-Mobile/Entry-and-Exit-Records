@@ -1403,7 +1403,7 @@ async function exportAttendanceTemplate(format='xlsx') {
       for(const row of sheet.rows)lines.push(row.map(cell=>quote(csvValue(cell))).join(','));
       lines.push('');
     }
-    const blob=new Blob(['\\ufeff'+lines.join('\\r\\n')],{type:'text/csv;charset=utf-8'});
+    const blob=new Blob([String.fromCharCode(0xFEFF)+lines.join(String.fromCharCode(13,10))],{type:'text/csv;charset=utf-8'});
     const url=URL.createObjectURL(blob),a=document.createElement('a');
     a.href=url;a.download='arghavan-attendance-template.csv';a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1500);
