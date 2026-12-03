@@ -1387,7 +1387,7 @@ async function exportAttendanceTemplate(format='xlsx') {
     const csvValue=(cell)=>{
       if(cell&&typeof cell==='object'&&'v' in cell){
         let value=cell.v;
-        if(typeof value==='number'&&(cell.z==='Time'||cell.z==='Duration')){
+        if(typeof value==='number'&&((cell._style||cell.z)==='Time'||(cell._style||cell.z)==='Duration')){
           const total=Math.max(0,Math.round(value*1440));
           const hours=Math.floor(total/60),minutes=total%60;
           return String(hours).padStart(2,'0')+':'+String(minutes).padStart(2,'0');
