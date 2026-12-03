@@ -1049,17 +1049,24 @@ $('holidayRows').onclick=async e=>{
  say('calendarMsg','تعطیلی حذف شد.',true);await loadWorkHolidays();
 };
 let monthlyReportCache=[];
+let approvedLeaveDateKeys=new Set();
 function isoDayAdd(iso,n){const d=new Date(iso+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
 function isoWeekday(iso){return new Date(iso+'T12:00:00Z').getUTCDay();}
 function jalaliMonthLabel(iso){return new Intl.DateTimeFormat('fa-IR-u-ca-persian',{timeZone:'UTC',year:'numeric',month:'long'}).format(new Date(iso+'T12:00:00Z'));}
 async function buildMonthlyAttendance(){
  const from=$('reportFrom').value,to=$('reportTo').value;
- if(!from||!to||from>to){say('monthlyMsg','برای گزارش ماهانه بازه معتبر انتخاب کن.');return;}
+ if(!from||!to||from>to){say('monthlyMsg','برای گزارش ماهانه بازه معتبر انتخاب کن.');return false;}
  say('monthlyMsg','در حال محاسبه گزارش ماهانه...',true);
  const {data,error}=await sb.rpc('manager_monthly_attendance_inputs',{p_from:from,p_to:to});
- if(error){say('monthlyMsg','دریافت داده‌های گزارش ناموفق بود: '+error.message);return;}
+ if(error){say('monthlyMsg','دریافت داده‌های گزارش ناموفق بود: '+error.message);return false;}
  const employees=data.employees||[],records=data.records||[],schedules=data.schedules||[],holidays=new Map((data.holidays||[]).map(x=>[x.holiday_date,x.title])),leaves=data.approved_leaves||[];
  workScheduleVersions=schedules;workHolidayDates=new Set(holidays.keys());
+ approvedLeaveDateKeys=new Set();
+ for(const leave of leaves){
+  const start=leave.start_date>from?leave.start_date:from;
+  const end=leave.end_date<to?leave.end_date:to;
+  for(let day=start;day<=end;day=isoDayAdd(day,1))approvedLeaveDateKeys.add(leave.employee_id+'|'+day);
+ }
  const groups=new Map();
  for(const e of employees){
   for(let day=from;day<=to;day=isoDayAdd(day,1)){
@@ -1090,6 +1097,7 @@ async function buildMonthlyAttendance(){
  $('monthlyRows').innerHTML=monthlyReportCache.length?monthlyReportCache.map(g=>'<tr><td>'+esc(jalaliMonthLabel(g.month+'-15'))+'</td><td>'+esc(g.name)+'</td><td>'+g.expected+'</td><td>'+fmtMinutes(g.expectedMinutes||0)+'</td><td>'+g.present+'</td><td>'+g.leave+'</td><td>'+g.absent+'</td><td>'+fmtMinutes(g.worked)+(g.open?' (رکورد باز)':'')+'</td><td>'+fmtMinutes(g.late)+'</td><td>'+fmtMinutes(g.early)+'</td><td>'+fmtMinutes(g.overtime)+'</td></tr>').join(''):'<tr><td colspan="11">داده‌ای برای این بازه وجود ندارد.</td></tr>';
  const sum=monthlyReportCache.reduce((a,g)=>{for(const k of ['expected','present','leave','absent','worked','late','early','overtime'])a[k]+=g[k];return a;},{expected:0,present:0,leave:0,absent:0,worked:0,late:0,early:0,overtime:0});
  say('monthlyMsg','گزارش '+monthlyReportCache.length+' ردیف | روزهای مورد انتظار: '+sum.expected+' | حضور: '+sum.present+' | مرخصی: '+sum.leave+' | غیبت: '+sum.absent+' | کارکرد خالص: '+fmtMinutes(sum.worked),true);
+ return true;
 }
 $('loadMonthlyReport').onclick=buildMonthlyAttendance;
 $('exportMonthlyReport').onclick=()=>{
@@ -1273,12 +1281,14 @@ $('exportReportExcel').onclick = async () => {
   await loadWorkSchedule();
   const records = reportCache.slice();
   const allDays = records.map(r=>reportDateKey(r.check_in)).sort();
-  if (!allDays.length) { say('reportMsg','برای ساخت فایل، ابتدا حداقل یک سابقه در بازه انتخاب‌شده لازم است.'); return; }
-  const from = $('reportFrom').value || allDays[0];
-  const to = $('reportTo').value || allDays[allDays.length-1];
+  const from = $('reportFrom').value || allDays[0] || '';
+  const to = $('reportTo').value || allDays[allDays.length-1] || '';
+  if (!from || !to) { say('reportMsg','برای خروجی قالب اکسل، بازه تاریخ را مشخص کن؛ اگر سابقه‌ای وجود ندارد، هر دو تاریخ لازم است.'); return; }
   if (from > to) { say('reportMsg','تاریخ شروع نباید بعد از تاریخ پایان باشد.'); return; }
   const selectedEmployee = $('reportEmployee').value;
   const employees = selectedEmployee ? emps.filter(e=>e.id===selectedEmployee) : emps.slice();
+  const summaryReady = await buildMonthlyAttendance();
+  if (!summaryReady) { say('reportMsg','محاسبه مرخصی‌ها و خلاصه ماهانه انجام نشد؛ خروجی برای جلوگیری از آمار نادرست ساخته نشد.'); return; }
   const names = new Map(emps.map(e=>[e.id,e.full_name]));
   const recordMap = new Map();
   for (const r of records) {
@@ -1303,7 +1313,8 @@ $('exportReportExcel').onclick = async () => {
       const late1=m1?m1.late:0,early1=m1?m1.early:0,late2=m2?m2.late:0,early2=m2?m2.early:0;
       const work1=m1?m1.worked:0,work2=m2?m2.worked:0,total=work1+work2;
       const schedule=scheduleFor(emp.id,day), hasAttendance=!!(morning||evening);
-      const status=!schedule.isWorkday?'تعطیل':!hasAttendance?'غایب':(late1+late2>0?'تأخیر':'حاضر');
+      const onApprovedLeave=approvedLeaveDateKeys.has(emp.id+'|'+day);
+      const status=!schedule.isWorkday?'تعطیل':(!hasAttendance&&onApprovedLeave?'مرخصی':!hasAttendance?'غایب':(late1+late2>0?'تأخیر':'حاضر'));
       const values=[++rowNo,jalaliExcelDate(day),emp.full_name,
         m1?excelTimeFraction(m1.displayCheckIn):'',m1&&m1.displayCheckOut?excelTimeFraction(m1.displayCheckOut):'',
         m2?excelTimeFraction(m2.displayCheckIn):'',m2&&m2.displayCheckOut?excelTimeFraction(m2.displayCheckOut):'',
@@ -1318,7 +1329,7 @@ $('exportReportExcel').onclick = async () => {
     excelRow(['']),
     excelRow(['لیست پرسنل / شاگردان'],{0:'Section'}),
     excelRow(['ردیف','نام و نام خانوادگی','وضعیت'],{0:'Header',1:'Header',2:'Header'}),
-    ...employees.map((e,i)=>excelRow([i+1,e.full_name,e.active?'فعال':'غیرفعال'])),
+    ...emps.map((e,i)=>excelRow([i+1,e.full_name,e.active?'فعال':'غیرفعال'])),
     excelRow(['']),
     excelRow(['ساعات کاری استاندارد'],{0:'Section'}),
     excelRow(['شیفت','ساعت شروع','ساعت پایان','مدت (ساعت)'],{0:'Header',1:'Header',2:'Header',3:'Header'})
@@ -1330,14 +1341,14 @@ $('exportReportExcel').onclick = async () => {
   settingsRows.push(excelRow(['عصر',excelDuration(scheduleMinutes(baseSchedule.shift2_start)),excelDuration(scheduleMinutes(baseSchedule.shift2_end)),dur2/60],{1:'Time',2:'Time'}));
 
   const monthlyMap=new Map();
-  for(const d of dailySummary){
-    const key=d.employeeId+'|'+d.month;
-    if(!monthlyMap.has(key))monthlyMap.set(key,{name:d.employee,month:d.month,present:0,absent:0,late:0,early:0,worked:0});
-    const g=monthlyMap.get(key);
-    if(d.working){if(d.present)g.present++;else g.absent++;}
-    g.late+=d.late;g.early+=d.early;g.worked+=d.worked;
+  for(const g of monthlyReportCache){
+    if(selectedEmployee && g.employee_id!==selectedEmployee)continue;
+    if(!monthlyMap.has(g.employee_id))monthlyMap.set(g.employee_id,{name:g.name,present:0,absent:0,late:0,early:0,worked:0});
+    const total=monthlyMap.get(g.employee_id);
+    total.present+=g.present;total.absent+=g.absent;total.late+=g.late;
+    total.early+=g.early;total.worked+=g.worked;
   }
-  const monthly=[...monthlyMap.values()].sort((a,b)=>a.month.localeCompare(b.month)||a.name.localeCompare(b.name));
+  const monthly=[...monthlyMap.values()].sort((a,b)=>a.name.localeCompare(b.name));
   const monthlyRows=[
     excelRow(['خلاصه حضور و غیاب ماهانه'],{0:'Title'}),
     excelRow(['این شیت به صورت خودکار بر اساس داده‌های شیت «ثبت روزانه» محاسبه می‌شود.']),
