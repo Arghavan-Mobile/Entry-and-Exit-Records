@@ -19,11 +19,18 @@ begin
   if p_request_id is null or p_check_in is null then
     raise exception 'invalid_correction_values';
   end if;
+  if p_check_in > now() + interval '5 minutes'
+     or (p_check_out is not null and p_check_out > now() + interval '5 minutes') then
+    raise exception 'time_in_future';
+  end if;
   if p_check_out is not null and p_check_out <= p_check_in then
     raise exception 'invalid_correction_time_range';
   end if;
   if length(btrim(coalesce(p_review_reason, ''))) < 3 then
     raise exception 'review_reason_required';
+  end if;
+  if length(btrim(p_review_reason)) > 500 then
+    raise exception 'review_reason_too_long';
   end if;
 
   select * into v_request
