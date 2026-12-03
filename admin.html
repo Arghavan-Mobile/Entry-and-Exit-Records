@@ -308,7 +308,7 @@ th{background:#f4f2fc}
       <h2>درخواست‌های اصلاح در انتظار بررسی</h2>
       <button type="button" class="g" id="refreshRequests">به‌روزرسانی درخواست‌ها</button>
       <p class="s" id="requestMsg"></p>
-      <div class="tw"><table><thead><tr><th>کارمند و دلیل</th><th>زمان فعلی</th><th>زمان درخواستی</th><th>عملیات</th></tr></thead><tbody id="requestRows"></tbody></table></div>
+      <div class="tw"><table><thead><tr><th>کارمند و دلیل</th><th>زمان فعلی</th><th>زمان نهایی قابل ویرایش</th><th>توضیح و ثبت نهایی</th></tr></thead><tbody id="requestRows"></tbody></table></div>
       <h2>درخواست‌های مرخصی در انتظار بررسی</h2>
       <button type="button" class="g" id="refreshLeaveRequests">به‌روزرسانی درخواست‌های مرخصی</button>
       <p class="s" id="leaveRequestMsg"></p>
@@ -365,6 +365,7 @@ th{background:#f4f2fc}
 </main>
 
 
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 
@@ -1049,17 +1050,24 @@ $('holidayRows').onclick=async e=>{
  say('calendarMsg','تعطیلی حذف شد.',true);await loadWorkHolidays();
 };
 let monthlyReportCache=[];
+let approvedLeaveDateKeys=new Set();
 function isoDayAdd(iso,n){const d=new Date(iso+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
 function isoWeekday(iso){return new Date(iso+'T12:00:00Z').getUTCDay();}
 function jalaliMonthLabel(iso){return new Intl.DateTimeFormat('fa-IR-u-ca-persian',{timeZone:'UTC',year:'numeric',month:'long'}).format(new Date(iso+'T12:00:00Z'));}
 async function buildMonthlyAttendance(){
  const from=$('reportFrom').value,to=$('reportTo').value;
- if(!from||!to||from>to){say('monthlyMsg','برای گزارش ماهانه بازه معتبر انتخاب کن.');return;}
+ if(!from||!to||from>to){say('monthlyMsg','برای گزارش ماهانه بازه معتبر انتخاب کن.');return false;}
  say('monthlyMsg','در حال محاسبه گزارش ماهانه...',true);
  const {data,error}=await sb.rpc('manager_monthly_attendance_inputs',{p_from:from,p_to:to});
- if(error){say('monthlyMsg','دریافت داده‌های گزارش ناموفق بود: '+error.message);return;}
+ if(error){say('monthlyMsg','دریافت داده‌های گزارش ناموفق بود: '+error.message);return false;}
  const employees=data.employees||[],records=data.records||[],schedules=data.schedules||[],holidays=new Map((data.holidays||[]).map(x=>[x.holiday_date,x.title])),leaves=data.approved_leaves||[];
  workScheduleVersions=schedules;workHolidayDates=new Set(holidays.keys());
+ approvedLeaveDateKeys=new Set();
+ for(const leave of leaves){
+  const start=leave.start_date>from?leave.start_date:from;
+  const end=leave.end_date<to?leave.end_date:to;
+  for(let day=start;day<=end;day=isoDayAdd(day,1))approvedLeaveDateKeys.add(leave.employee_id+'|'+day);
+ }
  const groups=new Map();
  for(const e of employees){
   for(let day=from;day<=to;day=isoDayAdd(day,1)){
@@ -1090,31 +1098,37 @@ async function buildMonthlyAttendance(){
  $('monthlyRows').innerHTML=monthlyReportCache.length?monthlyReportCache.map(g=>'<tr><td>'+esc(jalaliMonthLabel(g.month+'-15'))+'</td><td>'+esc(g.name)+'</td><td>'+g.expected+'</td><td>'+fmtMinutes(g.expectedMinutes||0)+'</td><td>'+g.present+'</td><td>'+g.leave+'</td><td>'+g.absent+'</td><td>'+fmtMinutes(g.worked)+(g.open?' (رکورد باز)':'')+'</td><td>'+fmtMinutes(g.late)+'</td><td>'+fmtMinutes(g.early)+'</td><td>'+fmtMinutes(g.overtime)+'</td></tr>').join(''):'<tr><td colspan="11">داده‌ای برای این بازه وجود ندارد.</td></tr>';
  const sum=monthlyReportCache.reduce((a,g)=>{for(const k of ['expected','present','leave','absent','worked','late','early','overtime'])a[k]+=g[k];return a;},{expected:0,present:0,leave:0,absent:0,worked:0,late:0,early:0,overtime:0});
  say('monthlyMsg','گزارش '+monthlyReportCache.length+' ردیف | روزهای مورد انتظار: '+sum.expected+' | حضور: '+sum.present+' | مرخصی: '+sum.leave+' | غیبت: '+sum.absent+' | کارکرد خالص: '+fmtMinutes(sum.worked),true);
+ return true;
 }
 $('loadMonthlyReport').onclick=buildMonthlyAttendance;
 $('exportMonthlyReport').onclick=()=>{
  if(!monthlyReportCache.length){say('monthlyMsg','ابتدا گزارش ماهانه را محاسبه کن.');return;}
  const rows=[['ماه','پرسنل','روز کاری مورد انتظار','ساعت موظفی دقیقه','حضور','مرخصی تاییدشده','غیبت','کارکرد خالص دقیقه','تأخیر دقیقه','تعجیل دقیقه','اضافه‌کاری دقیقه'],
  ...monthlyReportCache.map(g=>[jalaliMonthLabel(g.month+'-15'),g.name,g.expected,g.expectedMinutes||0,g.present,g.leave,g.absent,g.worked,g.late,g.early,g.overtime])];
- const escXml=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
- const xmlRows=rows.map((r,i)=>'<Row>'+r.map(v=>'<Cell'+(i===0?' ss:StyleID="Header"':'')+'><Data ss:Type="String">'+escXml(v)+'</Data></Cell>').join('')+'</Row>').join('');
- const book='<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="Header"><Font ss:Bold="1"/></Style></Styles><Worksheet ss:Name="گزارش ماهانه"><Table>'+xmlRows+'</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions></Worksheet></Workbook>';
- const url=URL.createObjectURL(new Blob(['\ufeff'+book],{type:'application/vnd.ms-excel;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='arghavan-monthly-attendance.xls';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ const book=makeTemplateWorkbook([{name:'گزارش ماهانه',rows:rows.map((r,i)=>excelRow(r,i===0?Object.fromEntries(r.map((_,j)=>[j,'Minutes'])):{})),widths:[18,24,20,18,12,18,12,20,16,16,18]}]);
+ XLSX.writeFile(book,'arghavan-monthly-attendance.xlsx',{bookType:'xlsx',compression:true});
 };
 
 async function loadCorrectionRequests() {
   say('requestMsg', 'در حال دریافت درخواست‌ها...', 1);
   const {data, error} = await sb.rpc('manager_list_attendance_requests');
   if (error) { say('requestMsg', 'دریافت درخواست‌ها ناموفق بود: ' + error.message); return; }
+  const asTehranInput = value => {
+    if (!value) return '';
+    const parts = new Intl.DateTimeFormat('sv-SE', {
+      timeZone:'Asia/Tehran', year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+    }).format(new Date(value));
+    return parts.replace(' ', 'T');
+  };
   $('requestRows').innerHTML = data.length ? data.map(r =>
     '<tr><td>' + esc(r.employee_name) + '<br><small class="m">' + esc(r.request_reason) + '</small></td>' +
     '<td>ورود: ' + reportFaTime(r.original_data && r.original_data.check_in) +
     '<br>خروج: ' + reportFaTime(r.original_data && r.original_data.check_out) + '</td>' +
-    '<td>ورود: ' + reportFaTime(r.requested_check_in) +
-    '<br>خروج: ' + reportFaTime(r.requested_check_out) + '</td>' +
-    '<td class="a" data-request="' + r.request_id + '">' +
-    '<button class="g" data-review="approved">تأیید</button>' +
-    '<button class="g" data-review="rejected">رد</button></td></tr>'
+    '<td><label>ورود نهایی<input type="datetime-local" data-final-checkin value="' + asTehranInput(r.requested_check_in) + '"></label>' +
+    '<label>خروج نهایی<input type="datetime-local" data-final-checkout value="' + asTehranInput(r.requested_check_out) + '"></label></td>' +
+    '<td><label>توضیح مدیر/مالک<input type="text" data-final-reason maxlength="500" placeholder="دلیل یا توضیح اصلاح"></label>' +
+    '<button class="g" data-finalize-request="' + r.request_id + '">تأیید نهایی و ثبت اصلاحات</button></td></tr>'
   ).join('') : '<tr><td colspan="4" class="m">درخواست در انتظاری وجود ندارد.</td></tr>';
   say('requestMsg', 'تعداد درخواست‌های در انتظار: ' + data.length, 1);
 }
@@ -1152,20 +1166,29 @@ $('leaveRequestRows').onclick = async e => {
   loadLeaveRequests();
 };
 $('requestRows').onclick = async e => {
-  const b = e.target.closest('button[data-review]'); if (!b) return;
-  const requestId = b.parentNode.dataset.request;
-  const decision = b.dataset.review;
-  const reason = prompt(decision === 'approved'
-    ? 'دلیل تأیید را بنویس (حداقل ۳ حرف):'
-    : 'دلیل رد درخواست را بنویس (حداقل ۳ حرف):');
-  if (!reason || reason.trim().length < 3) return;
+  const b = e.target.closest('button[data-finalize-request]'); if (!b) return;
+  const row = b.closest('tr');
+  const rawIn = row.querySelector('[data-final-checkin]').value;
+  const rawOut = row.querySelector('[data-final-checkout]').value;
+  const reason = row.querySelector('[data-final-reason]').value.trim();
+  if (!rawIn) { say('requestMsg', 'زمان ورود نهایی را وارد کن.'); return; }
+  if (reason.length < 3) { say('requestMsg', 'توضیح مدیر یا مالک باید حداقل ۳ حرف باشد.'); return; }
+  const inDate = new Date(rawIn + ':00+03:30');
+  const outDate = rawOut ? new Date(rawOut + ':00+03:30') : null;
+  if (!Number.isFinite(inDate.getTime()) || (outDate && (!Number.isFinite(outDate.getTime()) || outDate <= inDate))) {
+    say('requestMsg', 'زمان‌های نهایی معتبر نیستند یا خروج قبل از ورود است.'); return;
+  }
+  if (!confirm('زمان‌های نهایی واردشده ثبت شوند؟ پس از ثبت، رکورد اصلی حضور و غیاب اصلاح می‌شود.')) return;
   b.disabled = true;
-  const {error} = await sb.rpc('manager_review_attendance_request', {
-    p_request_id: requestId, p_decision: decision, p_review_reason: reason.trim()
+  const {error} = await sb.rpc('manager_finalize_attendance_request', {
+    p_request_id: b.dataset.finalizeRequest,
+    p_check_in: inDate.toISOString(),
+    p_check_out: outDate ? outDate.toISOString() : null,
+    p_review_reason: reason
   });
-  if (error) { say('requestMsg', 'ثبت تصمیم ناموفق بود: ' + error.message); b.disabled = false; return; }
-  say('requestMsg', decision === 'approved' ? 'درخواست تأیید شد و رکورد اصلاح شد.' : 'درخواست رد شد.', 1);
-  loadCorrectionRequests(); loadReport();
+  if (error) { say('requestMsg', 'ثبت نهایی ناموفق بود: ' + error.message); b.disabled = false; return; }
+  say('requestMsg', 'اصلاح توسط مدیر/مالک تأیید نهایی و در سوابق ثبت شد.', 1);
+  await loadCorrectionRequests(); await loadReport();
 };
 $('loadReport').onclick = loadReport;
 $('reportEmployee').onchange = loadReport;
@@ -1202,53 +1225,141 @@ $('reportRows').onclick = async e => {
   if (error) { say('reportMsg', 'اصلاح ناموفق بود: ' + error.message); b.disabled = false; return; }
   say('reportMsg', 'رکورد اصلاح شد و در ممیزی ثبت شد.', 1); loadReport();
 };
+function excelXmlEscape(v) { return String(v ?? ''); }
+function excelCell(value, style='') {
+  if(value==='' || value===null || value===undefined) return {v:'',t:'s',_style:style};
+  const type=typeof value==='number' && Number.isFinite(value)?'n':'s';
+  const formats={Time:'hh:mm',Duration:'[h]:mm',Minutes:'0'};
+  const cell={v:value,t:type,_style:style};
+  if(formats[style])cell.z=formats[style];
+  return cell;
+}
+function excelRow(values, styles={}) { return values.map((v,i)=>excelCell(v,styles[i]||'')); }
+function makeTemplateWorkbook(sheets) {
+  if(!window.XLSX || typeof XLSX.writeFile!=='function') throw new Error('کتابخانه ساخت فایل استاندارد Excel بارگذاری نشد؛ اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.');
+  const wb=XLSX.utils.book_new();
+  for(const sh of sheets){
+    const values=sh.rows.map(row=>row.map(cell=>cell && typeof cell==='object' && 'v' in cell?cell.v:cell));
+    const ws=XLSX.utils.aoa_to_sheet(values);
+    sh.rows.forEach((row,ri)=>row.forEach((cell,ci)=>{
+      if(!cell || typeof cell!=='object' || !('v' in cell))return;
+      const addr=XLSX.utils.encode_cell({r:ri,c:ci});
+      if(cell.z)ws[addr].z=cell.z;
+    }));
+    ws['!sheetViews']=[{rightToLeft:true,showGridLines:true}];
+    ws['!cols']=(sh.widths||[]).map(w=>({wch:w}));
+    ws['!freeze']={xSplit:0,ySplit:4,topLeftCell:'A5',activePane:'bottomLeft',state:'frozen'};
+    XLSX.utils.book_append_sheet(wb,ws,sh.name);
+  }
+  return wb;
+}
+function jalaliExcelDate(iso) {
+  const d = new Date(iso + 'T12:00:00+03:30');
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-u-ca-persian-nu-latn', {
+    timeZone:'Asia/Tehran', year:'numeric', month:'2-digit', day:'2-digit'
+  }).formatToParts(d).map(x=>[x.type,x.value]));
+  return p.year + '/' + p.month + '/' + p.day;
+}
+function excelTimeFraction(dateValue) {
+  if (!dateValue) return '';
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone:'Asia/Tehran', hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+  }).formatToParts(new Date(dateValue)).map(x=>[x.type,x.value]));
+  return (Number(p.hour)*60+Number(p.minute))/1440;
+}
+function excelDuration(minutes) { return Math.max(0,Number(minutes)||0)/1440; }
 $('exportReportExcel').onclick = async () => {
   if (!reportLoaded) await loadReport();
   if (!reportLoaded) return;
-  if (!reportCache.length) { say('reportMsg', 'برای فیلترهای انتخاب‌شده رکوردی وجود ندارد.'); return; }
   await loadWorkSchedule();
-  const names = new Map(emps.map(e => [e.id, e.full_name]));
-  const dailyMetrics=dailyWorkMetrics(reportCache);
-  const rows = [
-    ['نام پرسنل','تاریخ','زمان ورود','زمان خروج','نوبت','کارکرد خالص','تأخیر','تعجیل خروج','اضافه‌کاری','وضعیت','دستگاه ثبت ورود','دستگاه ثبت خروج'],
-    ...reportCache.map(r => {
-      const m=attendanceWorkMetrics(r);
-      const daily=dailyMetrics.get(r.employee_id+'|'+reportDateKey(r.check_in));
-      const status = r.needs_review ? 'نیازمند بررسی' : (m && m.crossesBreak ? 'ثبت عبوری از زمان استراحت؛ بررسی شود' : (r.edited ? 'اصلاح‌شده' : 'عادی'));
-      return [
-        names.get(r.employee_id) || 'کارمند حذف‌شده', reportDateKey(r.check_in),
-        reportFaTime(m?m.displayCheckIn:r.check_in), reportFaTime(m?m.displayCheckOut:r.check_out),m?'نوبت '+m.shift:'—',
-        m?fmtMinutes(m.worked)+(m.complete?'':' (باز)'):'—',
-        m?fmtMinutes(m.late):'—',m?fmtMinutes(m.early):'—',m?fmtMinutes(m.overtime):'—',
-        status,deviceLabel(r.check_in_device_info),deviceLabel(r.check_out_device_info)
-      ];
-    })
+  const records = reportCache.slice();
+  const allDays = records.map(r=>reportDateKey(r.check_in)).sort();
+  const from = $('reportFrom').value || allDays[0] || '';
+  const to = $('reportTo').value || allDays[allDays.length-1] || '';
+  if (!from || !to) { say('reportMsg','برای خروجی قالب اکسل، بازه تاریخ را مشخص کن؛ اگر سابقه‌ای وجود ندارد، هر دو تاریخ لازم است.'); return; }
+  if (from > to) { say('reportMsg','تاریخ شروع نباید بعد از تاریخ پایان باشد.'); return; }
+  const selectedEmployee = $('reportEmployee').value;
+  const employees = selectedEmployee ? emps.filter(e=>e.id===selectedEmployee) : emps.slice();
+  const summaryReady = await buildMonthlyAttendance();
+  if (!summaryReady) { say('reportMsg','محاسبه مرخصی‌ها و خلاصه ماهانه انجام نشد؛ خروجی برای جلوگیری از آمار نادرست ساخته نشد.'); return; }
+  const names = new Map(emps.map(e=>[e.id,e.full_name]));
+  const recordMap = new Map();
+  for (const r of records) {
+    const key=r.employee_id+'|'+reportDateKey(r.check_in);
+    if(!recordMap.has(key))recordMap.set(key,[]);
+    recordMap.get(key).push(r);
+  }
+  const dailyRows = [];
+  const dailySummary = [];
+  let rowNo=0;
+  for (let day=from; day<=to; day=isoDayAdd(day,1)) {
+    for (const emp of employees) {
+      const key=emp.id+'|'+day, items=recordMap.get(key)||[];
+      let morning=null, evening=null;
+      for (const r of items) {
+        const m=attendanceWorkMetrics(r,scheduleFor(emp.id,day));
+        if(!m)continue;
+        if(Number(m.shift)===2) evening={record:r,metrics:m};
+        else morning={record:r,metrics:m};
+      }
+      const m1=morning&&morning.metrics,m2=evening&&evening.metrics;
+      const late1=m1?m1.late:0,early1=m1?m1.early:0,late2=m2?m2.late:0,early2=m2?m2.early:0;
+      const work1=m1?m1.worked:0,work2=m2?m2.worked:0,total=work1+work2;
+      const schedule=scheduleFor(emp.id,day), hasAttendance=!!(morning||evening);
+      const onApprovedLeave=approvedLeaveDateKeys.has(emp.id+'|'+day);
+      const status=!schedule.isWorkday?'تعطیل':(!hasAttendance&&onApprovedLeave?'مرخصی':!hasAttendance?'غایب':(late1+late2>0?'تأخیر':'حاضر'));
+      const values=[++rowNo,jalaliExcelDate(day),emp.full_name,
+        m1?excelTimeFraction(m1.displayCheckIn):'',m1&&m1.displayCheckOut?excelTimeFraction(m1.displayCheckOut):'',
+        m2?excelTimeFraction(m2.displayCheckIn):'',m2&&m2.displayCheckOut?excelTimeFraction(m2.displayCheckOut):'',
+        late1,early1,late2,early2,excelDuration(work1),excelDuration(work2),excelDuration(total),status];
+      dailyRows.push(excelRow(values,{0:'Minutes',3:'Time',4:'Time',5:'Time',6:'Time',7:'Minutes',8:'Minutes',9:'Minutes',10:'Minutes',11:'Duration',12:'Duration',13:'Duration'}));
+      dailySummary.push({employee:emp.full_name,employeeId:emp.id,day,month:day.slice(0,7),working:schedule.isWorkday,
+        present:hasAttendance,late:late1+late2,early:early1+early2,worked:total});
+    }
+  }
+  const settingsRows=[
+    excelRow(['تنظیمات سیستم حضور و غیاب'],{0:'Title'}),
+    excelRow(['']),
+    excelRow(['لیست پرسنل / شاگردان'],{0:'Section'}),
+    excelRow(['ردیف','نام و نام خانوادگی','وضعیت'],{0:'Header',1:'Header',2:'Header'}),
+    ...emps.map((e,i)=>excelRow([i+1,e.full_name,e.active?'فعال':'غیرفعال'])),
+    excelRow(['']),
+    excelRow(['ساعات کاری استاندارد'],{0:'Section'}),
+    excelRow(['شیفت','ساعت شروع','ساعت پایان','مدت (ساعت)'],{0:'Header',1:'Header',2:'Header',3:'Header'})
   ];
-  const xmlEscape = v => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;')
-    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
-  const xmlRows = rows.map((row,ri) =>
-    '<Row>' + row.map((value,ci) =>
-      '<Cell' + (ri===0 ? ' ss:StyleID="Header"' : '') + '><Data ss:Type="String">' +
-      xmlEscape(value) + '</Data></Cell>'
-    ).join('') + '</Row>'
-  ).join('');
-  const workbook = '<?xml version="1.0" encoding="UTF-8"?>' +
-    '<?mso-application progid="Excel.Sheet"?>' +
-    '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" ' +
-    'xmlns:o="urn:schemas-microsoft-com:office:office" ' +
-    'xmlns:x="urn:schemas-microsoft-com:office:excel" ' +
-    'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet" ' +
-    'xmlns:html="http://www.w3.org/TR/REC-html40">' +
-    '<Styles><Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#EAE8F5" ss:Pattern="Solid"/></Style></Styles>' +
-    '<Worksheet ss:Name="گزارش حضور و غیاب"><Table>' + xmlRows +
-    '</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel">' +
-    '<DisplayRightToLeft/><FreezePanes/><FrozenNoSplit/><SplitHorizontal>1</SplitHorizontal><TopRowBottomPane>1</TopRowBottomPane>' +
-    '</WorksheetOptions></Worksheet></Workbook>';
-  const blob = new Blob(['\ufeff' + workbook], {type:'application/vnd.ms-excel;charset=utf-8'});
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a'); a.href = url; a.download = 'arghavan-attendance.xls'; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  say('reportMsg', 'فایل اکسل گزارش آماده و دانلود شد.', 1);
+  const baseSchedule=scheduleFor(null,to);
+  const dur1=scheduleMinutes(baseSchedule.shift1_end)-scheduleMinutes(baseSchedule.shift1_start);
+  const dur2=scheduleMinutes(baseSchedule.shift2_end)-scheduleMinutes(baseSchedule.shift2_start);
+  settingsRows.push(excelRow(['صبح',excelDuration(scheduleMinutes(baseSchedule.shift1_start)),excelDuration(scheduleMinutes(baseSchedule.shift1_end)),dur1/60],{1:'Time',2:'Time'}));
+  settingsRows.push(excelRow(['عصر',excelDuration(scheduleMinutes(baseSchedule.shift2_start)),excelDuration(scheduleMinutes(baseSchedule.shift2_end)),dur2/60],{1:'Time',2:'Time'}));
+
+  const monthlyMap=new Map();
+  for(const g of monthlyReportCache){
+    if(selectedEmployee && g.employee_id!==selectedEmployee)continue;
+    if(!monthlyMap.has(g.employee_id))monthlyMap.set(g.employee_id,{name:g.name,present:0,absent:0,late:0,early:0,worked:0});
+    const total=monthlyMap.get(g.employee_id);
+    total.present+=g.present;total.absent+=g.absent;total.late+=g.late;
+    total.early+=g.early;total.worked+=g.worked;
+  }
+  const monthly=[...monthlyMap.values()].sort((a,b)=>a.name.localeCompare(b.name));
+  const monthlyRows=[
+    excelRow(['خلاصه حضور و غیاب ماهانه'],{0:'Title'}),
+    excelRow(['این شیت به صورت خودکار بر اساس داده‌های شیت «ثبت روزانه» محاسبه می‌شود.']),
+    excelRow(['']),
+    excelRow(['نام','تعداد روز حضور','تعداد روز غیبت','مجموع تأخیر (دقیقه)','مجموع تعجیل (دقیقه)','مجموع ساعات کارکرد','میانگین کارکرد روزانه'],{0:'Header',1:'Header',2:'Header',3:'Header',4:'Header',5:'Header',6:'Header'}),
+    ...monthly.map(g=>excelRow([g.name,g.present,g.absent,g.late,g.early,excelDuration(g.worked),excelDuration(g.present?g.worked/g.present:0)],{3:'Minutes',4:'Minutes',5:'Duration',6:'Duration'}))
+  ];
+  const sums=monthly.reduce((a,g)=>({present:a.present+g.present,absent:a.absent+g.absent,late:a.late+g.late,early:a.early+g.early,worked:a.worked+g.worked}),{present:0,absent:0,late:0,early:0,worked:0});
+  monthlyRows.push(excelRow(['جمع کل',sums.present,sums.absent,sums.late,sums.early,excelDuration(sums.worked),excelDuration(sums.present?sums.worked/sums.present:0)],{0:'Section',3:'Minutes',4:'Minutes',5:'Duration',6:'Duration'}));
+  const title='فرم ثبت ورود و خروج روزانه - '+jalaliExcelDate(from)+' تا '+jalaliExcelDate(to);
+  const dailySheetRows=[excelRow([title],{0:'Title'}),excelRow(['تاریخ‌ها شمسی هستند؛ زمان‌ها بر اساس مقررات ثبت‌شده و منطقه زمانی تهران محاسبه شده‌اند.']),excelRow(['']),excelRow(['ردیف','تاریخ شمسی','نام','ورود صبح','خروج صبح','ورود عصر','خروج عصر','تأخیر صبح (دقیقه)','تعجیل صبح (دقیقه)','تأخیر عصر (دقیقه)','تعجیل عصر (دقیقه)','کارکرد صبح','کارکرد عصر','مجموع کارکرد','وضعیت'],{0:'Header',1:'Header',2:'Header',3:'Header',4:'Header',5:'Header',6:'Header',7:'Header',8:'Header',9:'Header',10:'Header',11:'Header',12:'Header',13:'Header',14:'Header'}),...dailyRows];
+  const workbook=makeTemplateWorkbook([
+    {name:'تنظیمات',rows:settingsRows,widths:[30,28,16,16]},
+    {name:'ثبت روزانه',rows:dailySheetRows,widths:[8,16,24,13,13,13,13,18,18,18,18,14,14,14,16]},
+    {name:'خلاصه ماهانه',rows:monthlyRows,widths:[24,16,16,20,20,20,22]}
+  ]);
+  XLSX.writeFile(workbook,'arghavan-attendance-template.xlsx',{bookType:'xlsx',compression:true});
+  say('reportMsg','خروجی اکسل سه‌شیتی مطابق قالب نمونه آماده و دانلود شد.',1);
 };
 $('exportReport').onclick = async () => {
   if (!reportLoaded) await loadReport();
